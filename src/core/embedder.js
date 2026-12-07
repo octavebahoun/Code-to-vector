@@ -1,5 +1,6 @@
 // src/core/embedder.js
 // Embeddings 100 % locaux avec Transformers.js : aucun appel réseau après le premier téléchargement du modèle.
+const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
@@ -74,7 +75,8 @@ async function createEmbedder(embeddingConfig, { logger, cacheDir, maxTokens } =
         extractor = await transformers.pipeline("feature-extraction", model.name, {
             dtype: model.dtype,
             progress_callback: (event) => {
-                if (logger && event.status === "download") {
+                // Transformers.js annonce aussi « download » quand il lit son cache : on ne signale que les vrais téléchargements
+                if (logger && event.status === "download" && !fs.existsSync(path.join(transformers.env.cacheDir, event.name, event.file))) {
                     logger.info(`Téléchargement du modèle (une seule fois) : ${event.file}`);
                 }
             },

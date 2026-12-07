@@ -36,3 +36,16 @@ test("scan --db inconnue : refusée avec la liste des bases", () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /json, lancedb, chroma/);
 });
+
+test("search sans index : message clair et code de sortie 1", () => {
+    const root = tmpProject();
+    const result = spawnSync(process.execPath, [CLI, "search", "où est le cache ?"], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /npx codetovecto scan/);
+});
+
+test("search --limit invalide : refusé", () => {
+    const result = spawnSync(process.execPath, [CLI, "search", "q", "--limit", "zéro"], { cwd: tmpProject(), encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--limit/);
+});

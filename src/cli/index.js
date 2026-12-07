@@ -50,6 +50,34 @@ function buildProgram() {
         });
 
     program
+        .command("search")
+        .description("Chercher dans l'index du projet (pour vérifier ce que trouvera ton chatbot)")
+        .argument("<question>", "la question, entre guillemets")
+        .option("--limit <n>", "nombre de résultats", "5")
+        .option("--json", "résultat brut en JSON (pour un script)")
+        .action(async function(question, options) {
+            const limit = Number.parseInt(options.limit, 10);
+            if (!Number.isInteger(limit) || limit < 1) throw new Error("--limit attend un nombre entier positif");
+
+            const search = require("../search");
+            const result = await search(question, { root: process.cwd(), limit, verbose: !options.json });
+            if (options.json) {
+                console.log(JSON.stringify(result, null, 2));
+                return;
+            }
+            if (result.context.length === 0) {
+                console.log("Aucun résultat : l'index est vide.");
+                return;
+            }
+            const chalk = require("chalk");
+            result.context.forEach((hit, i) => {
+                console.log(`\n${i + 1}. ${chalk.green(hit.score.toFixed(3))}  ${chalk.bold(`${hit.path}:${hit.startLine}-${hit.endLine}`)}  ${hit.type} ${hit.name}`);
+                const preview = hit.code.split("\n").filter((line) => line.trim()).slice(0, 3);
+                for (const line of preview) console.log(chalk.gray(`     ${line.slice(0, 110)}`));
+            });
+        });
+
+    program
         .command("init")
         .description("Initialiser la config du projet")
         .action(function() {

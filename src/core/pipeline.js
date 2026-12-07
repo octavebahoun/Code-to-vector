@@ -11,6 +11,8 @@ const { MASK_VERSION } = require("../utils/secrets");
 const { consoleLogger } = require("../utils/logger");
 const { getAdapter, DEFAULT_DB } = require("../db");
 const { loadDriver } = require("../db/driver");
+const { readManifest, writeManifest } = require("./manifest");
+const pkg = require("../../package.json");
 
 function readSource(file, config, logger) {
     const maxKB = config.maxFileSizeKB || 512;
@@ -101,6 +103,16 @@ async function scan(options = {}) {
     // 3. Fichiers à scanner
     const { scopes } = resolveScopes(config, options.flags || {});
     const scanned = new Set(scopes.map((s) => s.scope));
+    // Un scope déjà dans l'index mais absent du cache (cache vidé) est rescanné, sinon il disparaîtrait de l'index
+    const previous = readManifest(root);
+    const cachedScopes = new Set(Object.values(cache.files).map((entry) => entry.scope));
+    for (const scope of (previous && previous.scopes) || []) {
+        const folder = config[scope];
+        if (scanned.has(scope) || cachedScopes.has(scope) || typeof folder !== "string" || !folder.trim()) continue;
+        scopes.push({ scope, folder: folder.trim() });
+        scanned.add(scope);
+        logger.info(`${scope} rescanné aussi : il est dans l'index mais plus dans le cache`);
+    }
     const files = scanFiles({ root, scopes, config, logger });
     logger.info(`${files.length} fichiers trouvés (${[...scanned].join(" + ") || "aucun dossier configuré"})`);
 
@@ -183,6 +195,18 @@ async function scan(options = {}) {
     const records = toRecords(nextFiles);
     await adapter.save(records, ctx);
     logger.info(`Index ${adapter.name} : ${records.length} chunks → ${adapter.describe ? adapter.describe(ctx.target) : ""}`);
+
+    // 8. Manifeste : base, emplacement et modèle de cet index, relus par search()
+    writeManifest(root, {
+        generator: `codetovecto ${pkg.version}`,
+        db: adapter.name,
+        target: ctx.target,
+        model: embedder.model,
+        chunker: fingerprint.chunker,
+        scopes: [...new Set([...scanned, ...Object.values(nextFiles).map((entry) => entry.scope)])].sort(),
+        count: records.length,
+        updatedAt: new Date().toISOString(),
+    });
 
     const fileCount = Object.keys(nextFiles).length;
     logger.info(`Terminé : ${records.length} chunks, ${fileCount} fichiers (${embedded} chunks vectorisés, ${reused} fichiers inchangés)`);
