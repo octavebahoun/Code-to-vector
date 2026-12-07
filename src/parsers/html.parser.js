@@ -2,6 +2,15 @@
 const { parse: parseHtmlDoc } = require("node-html-parser");
 const logger = require("../utils/logger");
 
+// Numéro de ligne (à partir de 1) d'une position dans le texte source
+function lineAt(content, offset) {
+    let line = 1;
+    for (let i = 0; i < offset && i < content.length; i++) {
+        if (content.charCodeAt(i) === 10) line++;
+    }
+    return line;
+}
+
 function isStructuralElement(element) {
     if (!element || !element.tagName) return false;
     const tagName = element.tagName.toLowerCase();
@@ -62,12 +71,15 @@ function processNode(element, fileObj, chunks, config) {
 
         if (linesCount >= minLines && charsCount >= minChars) {
             // Sauvegarde du chunk
+            const range = element.range || [0, 0];
             chunks.push({
                 name: chunkName,
                 type: "html-" + tagName,
                 code: codeSnippet,
                 file: fileObj.name,
                 path: fileObj.path,
+                startLine: lineAt(fileObj.content, range[0]),
+                endLine: lineAt(fileObj.content, Math.max(range[0], range[1] - 1)),
             });
 
             // 3. Remplace le contenu intérieur par un commentaire indicatif uniquement si le chunk est conservé
@@ -86,11 +98,9 @@ module.exports = function parse(fileObj, config) {
         return [];
     }
 
-    logger.info("HTML parsé pour : " + fileObj.name);
     
     const chunks = [];
     processNode(root, fileObj, chunks, config);
     
-    logger.info(chunks.length + " chunks extraits de : " + fileObj.name);
     return chunks;
 };

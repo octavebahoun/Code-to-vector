@@ -1,20 +1,20 @@
 // src/utils/files.js
 const fs = require("fs");
-const path = require("path");
 
-module.exports = {
-  // Lit le contenu d'un fichier
-  readFile: (filePath) => fs.readFileSync(filePath, "utf-8"),
+/**
+ * Écriture atomique : fichier temporaire puis renommage.
+ * Un Ctrl+C pendant l'écriture ne laisse jamais un cache ou un index à moitié écrit.
+ */
+function writeFileAtomic(file, data) {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, data, "utf8");
+    try {
+        fs.renameSync(tmp, file);
+    } catch {
+        // Windows : un antivirus ou un éditeur peut bloquer le renommage ; on écrit directement
+        fs.writeFileSync(file, data, "utf8");
+        fs.rmSync(tmp, { force: true });
+    }
+}
 
-  // Retourne l'extension d'un fichier
-  getExtension: (filePath) => path.extname(filePath),
-
-  // Retourne le nom du fichier sans le chemin
-  getBasename: (filePath) => path.basename(filePath),
-
-  // Vérifie si un fichier existe
-  exists: (filePath) => fs.existsSync(filePath),
-
-  // Retourne le chemin absolu
-  resolvePath: (...parts) => path.resolve(...parts),
-};
+module.exports = { writeFileAtomic };

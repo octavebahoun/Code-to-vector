@@ -1,20 +1,20 @@
 // src/exporters/json.exporter.js
-const fs = require("fs");
-const path = require("path");
-const logger = require("../utils/logger");
+const { writeFileAtomic } = require("../utils/files");
 
-module.exports = function exportJson(embeddings, outputPath) {
-    try {
-        const filePath = path.resolve(outputPath || "codetovecto-output.json");
-
-        const data = JSON.stringify(embeddings, null, 2);
-        fs.writeFileSync(filePath, data, "utf-8");
-
-        logger.info("Export JSON sauvegardé : " + filePath);
-        return filePath;
-
-    } catch (err) {
-        logger.error("Erreur export JSON : " + err.message);
-        return null;
-    }
+// Un chunk par ligne : le fichier reste lisible et diffable
+module.exports = async function exportJson(records, filePath) {
+    const rows = records.map((r) => JSON.stringify({
+        id: r.id,
+        name: r.name,
+        type: r.type,
+        file: r.file,
+        path: r.path,
+        scope: r.scope,
+        startLine: r.startLine,
+        endLine: r.endLine,
+        code: r.code,
+        embedding: r.vector,
+    }));
+    writeFileAtomic(filePath, rows.length ? "[\n" + rows.join(",\n") + "\n]\n" : "[]\n");
+    return filePath;
 };

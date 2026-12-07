@@ -113,18 +113,23 @@ function traverserAST(node, parent, callback) {
     }
 }
 
+// Position du nœud en cours de visite (lignes de début et de fin du chunk)
+let currentLoc = null;
+
 function ajouterChunkSiValide(chunkData, codeSnippet, config, chunks) {
     if (!codeSnippet) return;
-    
+
     const minLines = (config && typeof config.minLines === "number") ? config.minLines : 5;
     const minChars = (config && typeof config.minCharacters === "number") ? config.minCharacters : 120;
-    
+
     const linesCount = codeSnippet.split("\n").length;
     const charsCount = codeSnippet.length;
-    
+
     if (linesCount >= minLines && charsCount >= minChars) {
         chunks.push({
             ...chunkData,
+            startLine: currentLoc ? currentLoc.start.line : 0,
+            endLine: currentLoc ? currentLoc.end.line : 0,
             code: codeSnippet
         });
     }
@@ -175,8 +180,6 @@ module.exports = function parse(fileObj, config) {
         return [];
     }
 
-    logger.info("AST généré pour : " + fileObj.name);
-
     const chunks = [];
     const code = fileObj.content;
     const CHUNKED_TYPES = [
@@ -190,6 +193,7 @@ module.exports = function parse(fileObj, config) {
     ];
 
     traverserAST(ast, null, function(node, parent) {
+        currentLoc = node.loc;
         if (node.type === "FunctionDeclaration") {
             ajouterChunkSiValide({
                 name: determinerNom(node, parent, fileObj),
@@ -268,6 +272,5 @@ module.exports = function parse(fileObj, config) {
         }
     });
 
-    logger.info(chunks.length + " chunks extraits de : " + fileObj.name);
     return chunks;
 };

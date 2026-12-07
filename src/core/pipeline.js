@@ -1,107 +1,182 @@
 // src/core/pipeline.js
+// scan : fichiers → chunks → vecteurs (modèle local) → export.
+const fs = require("fs");
 const path = require("path");
-const scanner = require("./scanner");
-const reader = require("./reader");
-const chunker = require("./chunker");
-const embedder = require("./embedder");
-const jsonExporter = require("../exporters/json.exporter");
-const lanceExporter = require("../exporters/lancedb.exporter");
+const { loadConfig } = require("../config/load");
+const { scanFiles, resolveScopes, isUnder } = require("./scanner");
+const { chunkFile, CHUNKER_VERSION } = require("./chunker");
+const { getEmbedder } = require("./embedder");
 const { loadCache, saveCache, calculateHash } = require("../utils/cache");
-const logger = require("../utils/logger");
-require("dotenv").config();
+const { MASK_VERSION } = require("../utils/secrets");
+const { consoleLogger } = require("../utils/logger");
 
-module.exports = async function pipeline(scopes, options) {
-    const root = options.root || process.cwd();
-    const config = options.config;
-    const folders = scopes.map((s) => s.folder);
-
-    // Validation préventive de la clé d'API
-    if (!process.env.OPENROUTER_API_KEY) {
-        logger.error("La variable d'environnement OPENROUTER_API_KEY est manquante dans votre fichier .env.");
-        process.exit(1);
+function readSource(file, config, logger) {
+    const maxKB = config.maxFileSizeKB || 512;
+    const { size } = fs.statSync(file.abs);
+    if (size > maxKB * 1024) {
+        logger.warn(`Fichier ignoré (${Math.round(size / 1024)} Ko > ${maxKB} Ko) : ${file.rel}`);
+        return null;
     }
+    return fs.readFileSync(file.abs, "utf8");
+}
 
-    logger.info("Démarrage du pipeline...");
+// Une ligne de progression tous les 10 %
+function progressLogger(logger) {
+    let nextStep = 0;
+    return (done, total) => {
+        const percent = Math.floor((done / total) * 100);
+        if (percent >= nextStep || done === total) {
+            logger.info(`Vectorisation : ${done}/${total} chunks`);
+            nextStep = percent + 10;
+        }
+    };
+}
 
-    // 1. Scan
-    const files = scanner.scanFiles({ root, scopes, config, logger }).map((f) => f.abs);
-    logger.info(files.length + " fichiers trouvés");
-    if (files.length === 0) {
-        logger.warn("Aucun fichier trouvé");
-        return;
-    }
+function toRecords(files) {
+    return Object.keys(files).sort().flatMap((rel) =>
+        files[rel].chunks.map((chunk) => ({ ...chunk, scope: files[rel].scope })));
+}
 
-    // 2. Lecture + Chunker + Cache Check
-    const cache = loadCache(root);
-    const newCache = {};
+function defaultSinks(root, options) {
+    return [
+        {
+            name: "JSON",
+            save: (records) => require("../exporters/json.exporter")(records, path.resolve(root, options.output || "codetovecto-output.json")),
+        },
+        {
+            name: "LanceDB",
+            save: (records) => require("../exporters/lancedb.exporter")(records, path.resolve(root, options.lancedb || "codetovecto-lancedb")),
+        },
+    ];
+}
 
-    let cachedEmbeddings = [];
-    let chunksToEmbed = [];
+/**
+ * @param {object} options
+ * @param {string} [options.root] racine du projet (défaut : dossier courant)
+ * @param {object} [options.config] config déjà chargée (sinon lue depuis root)
+ * @param {object} [options.flags] { frontend, backend } : scopes à scanner (défaut : tous)
+ * @param {boolean} [options.force] ignorer le cache
+ * @param {object} [options.embedder] embedder déjà prêt (tests)
+ * @param {Array<{name, save}>} [options.sinks] destinations de l'export (tests)
+ * @returns {Promise<{ records: number, files: number, embedded: number, reused: number, failed: string[] }>}
+ */
+async function scan(options = {}) {
+    const root = path.resolve(options.root || process.cwd());
+    const logger = options.logger || consoleLogger;
+    const config = options.config || loadConfig(root).config;
 
-    files.forEach(function(filePath) {
-        const fileObj = reader(filePath);
-        if (!fileObj) return;
+    // 1. Modèle local, chargé une seule fois
+    const embedder = options.embedder || await getEmbedder(config.embedding, {
+        logger,
+        maxTokens: config.maxTokensPerChunk,
+        cacheDir: config.modelsDir,
+    });
+    const fingerprint = {
+        model: embedder.model,
+        chunker: {
+            version: CHUNKER_VERSION,
+            maxTokens: embedder.maxTokens,
+            minLines: config.minLines,
+            minCharacters: config.minCharacters,
+            mask: MASK_VERSION,
+        },
+    };
 
-        const currentHash = calculateHash(fileObj.content);
-        const cachedEntry = cache[filePath];
+    // 2. Cache : jeté si le modèle ou le découpage a changé
+    const cache = loadCache(root, fingerprint, { force: options.force });
+    if (cache.reset) logger.warn(`Cache vidé (${cache.reason}) : tout sera revectorisé.`);
 
-        // Si le fichier existe dans le cache et que son hash n'a pas changé
-        if (cachedEntry && cachedEntry.hash === currentHash && Array.isArray(cachedEntry.chunks)) {
-            logger.info(`[CACHE] Chunks inchangés pour : ${fileObj.name}`);
-            cachedEmbeddings = cachedEmbeddings.concat(cachedEntry.chunks);
-            newCache[filePath] = cachedEntry;
+    // 3. Fichiers à scanner
+    const { scopes } = resolveScopes(config, options.flags || {});
+    const scanned = new Set(scopes.map((s) => s.scope));
+    const files = scanFiles({ root, scopes, config, logger });
+    logger.info(`${files.length} fichiers trouvés (${[...scanned].join(" + ") || "aucun dossier configuré"})`);
+
+    // 4. Découpage des fichiers nouveaux ou modifiés
+    const nextFiles = {};
+    const pending = [];
+    let reused = 0;
+
+    for (const file of files) {
+        const content = readSource(file, config, logger);
+        if (content === null) continue;
+
+        const hash = calculateHash(content);
+        const cached = cache.files[file.rel];
+        if (cached && cached.hash === hash) {
+            nextFiles[file.rel] = { ...cached, scope: file.scope };
+            reused++;
+            continue;
+        }
+
+        const chunks = chunkFile({ rel: file.rel, content }, { config });
+        if (chunks.length === 0) {
+            nextFiles[file.rel] = { hash, scope: file.scope, chunks: [] };
         } else {
-            logger.info(`[SCAN] Analyse et parsing de : ${fileObj.name}`);
-            const chunks = chunker(fileObj, config);
-            
-            if (chunks.length > 0) {
-                chunksToEmbed = chunksToEmbed.concat(chunks);
-                newCache[filePath] = {
-                    hash: currentHash,
-                    chunks: [] // Sera complété après génération des embeddings
-                };
-            }
+            pending.push({ file, hash, chunks });
         }
-    });
-
-    let newEmbeddings = [];
-    if (chunksToEmbed.length > 0) {
-        logger.info(`Génération des embeddings pour ${chunksToEmbed.length} nouveaux chunks...`);
-        newEmbeddings = await embedder(chunksToEmbed);
-
-        // Répartir les nouveaux embeddings dans le nouveau cache
-        newEmbeddings.forEach(function(emb) {
-            const filePath = emb.path;
-            if (newCache[filePath]) {
-                newCache[filePath].chunks.push(emb);
-            }
-        });
-    } else {
-        logger.info("Aucun nouveau chunk à vectoriser (tout est à jour dans le cache).");
     }
 
-    // Fusionner les embeddings restaurés du cache et les nouveaux
-    const allEmbeddings = cachedEmbeddings.concat(newEmbeddings);
-    logger.info(`${allEmbeddings.length} chunks indexés au total`);
+    // 5. Vectorisation : tous les chunks en une passe, par lots
+    const texts = pending.flatMap((p) => p.chunks.map((c) => c.embedText));
+    const failed = [];
+    let embedded = 0;
 
-    // Conserver dans le cache les fichiers hors des répertoires scannés lors de cette session
-    Object.keys(cache).forEach(function(filePath) {
-        if (!newCache[filePath]) {
-            const isScannedFolder = folders.some(folder => 
-                filePath.startsWith(folder) || filePath.startsWith(path.join(root, folder))
-            );
-            if (!isScannedFolder) {
-                newCache[filePath] = cache[filePath];
+    if (texts.length > 0) {
+        logger.info(`${texts.length} chunks à vectoriser (${pending.length} fichiers nouveaux ou modifiés)`);
+        const { vectors } = await embedder.embedDocuments(texts, { onProgress: progressLogger(logger) });
+        embedded = vectors.filter(Boolean).length;
+
+        let offset = 0;
+        for (const { file, hash, chunks } of pending) {
+            const fileVectors = vectors.slice(offset, offset + chunks.length);
+            offset += chunks.length;
+
+            // Un fichier n'entre dans le cache que si TOUS ses chunks sont vectorisés
+            if (fileVectors.every(Boolean)) {
+                nextFiles[file.rel] = {
+                    hash,
+                    scope: file.scope,
+                    chunks: chunks.map(({ embedText, ...chunk }, i) => ({ ...chunk, vector: fileVectors[i] })),
+                };
+            } else {
+                failed.push(file.rel);
+                // On garde l'ancienne version : son hash diffère, le fichier sera retenté au prochain scan
+                if (cache.files[file.rel]) nextFiles[file.rel] = cache.files[file.rel];
             }
         }
-    });
-    
-    // Sauvegarder le cache mis à jour
-    saveCache(root, newCache);
+    }
 
-    // 4. Export
-    await jsonExporter(allEmbeddings, options.output);
-    await lanceExporter(allEmbeddings, options.lancedb);
+    // 6. Scopes non scannés cette fois (ex. backend pendant un scan --frontend) : conservés
+    for (const [rel, entry] of Object.entries(cache.files)) {
+        if (nextFiles[rel] || scanned.has(entry.scope)) continue;
+        const folder = config[entry.scope];
+        if (typeof folder === "string" && folder.trim() && isUnder(rel, root, folder)) {
+            nextFiles[rel] = entry;
+        }
+    }
 
-    logger.info("Pipeline terminé ✓");
-};
+    try {
+        saveCache(root, fingerprint, nextFiles);
+    } catch (err) {
+        logger.warn(`Cache non sauvegardé : ${err.message}`);
+    }
+
+    // 7. Export : TOUT le cache, pas seulement les fichiers scannés à l'instant
+    const records = toRecords(nextFiles);
+    const sinks = options.sinks || defaultSinks(root, options);
+    for (const sink of sinks) {
+        await sink.save(records);
+        if (sink.name) logger.info(`Export ${sink.name} : ${records.length} chunks`);
+    }
+
+    const fileCount = Object.keys(nextFiles).length;
+    logger.info(`Terminé : ${records.length} chunks, ${fileCount} fichiers (${embedded} chunks vectorisés, ${reused} fichiers inchangés)`);
+    if (failed.length > 0) {
+        logger.error(`${failed.length} fichier(s) non vectorisé(s), retentés au prochain scan : ${failed.join(", ")}`);
+    }
+
+    return { records: records.length, files: fileCount, embedded, reused, failed };
+}
+
+module.exports = { scan };

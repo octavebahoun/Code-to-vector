@@ -5,6 +5,6 @@ module.exports = {
         return require("./search");
     },
     get scan() {
-        return require("./core/pipeline");
+        return require("./core/pipeline").scan;
     },
 };

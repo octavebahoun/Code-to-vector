@@ -16,4 +16,7 @@ module.exports = {
   // Taille minimale pour un chunk (filtrage préventif)
   minLines: 5,
   minCharacters: 120,
+
+  // Fichiers plus gros ignorés (bundles, fichiers générés)
+  maxFileSizeKB: 512,
 };

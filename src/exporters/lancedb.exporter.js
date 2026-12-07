@@ -1,31 +1,28 @@
 // src/exporters/lancedb.exporter.js
 const lancedb = require("@lancedb/lancedb");
-const logger = require("../utils/logger");
 
-module.exports = async function exportLanceDB(embeddings, outputPath) {
-    try {
-        const dbPath = outputPath || "./codetovecto-lancedb";
+module.exports = async function exportLanceDB(records, dbPath) {
+    const db = await lancedb.connect(dbPath);
 
-        const db = await lancedb.connect(dbPath);
-
-        const data = embeddings.map(function(item) {
-            return {
-                name: item.name,
-                type: item.type,
-                file: item.file,
-                path: item.path,
-                code: item.code,
-                vector: item.embedding,
-            };
-        });
-
-        const table = await db.createTable("chunks", data, { mode: "overwrite" });
-
-        logger.info("LanceDB sauvegardé : " + dbPath + " (" + data.length + " chunks)");
-        return table;
-
-    } catch (err) {
-        logger.error("Erreur export LanceDB : " + err.message);
+    // Index vide : on supprime la table au lieu d'en créer une sans schéma
+    if (records.length === 0) {
+        const tables = await db.tableNames();
+        if (tables.includes("chunks")) await db.dropTable("chunks");
         return null;
     }
+
+    const rows = records.map((r) => ({
+        id: r.id,
+        name: r.name,
+        type: r.type,
+        file: r.file,
+        path: r.path,
+        scope: r.scope || "",
+        startLine: r.startLine || 0,
+        endLine: r.endLine || 0,
+        code: r.code,
+        vector: r.vector,
+    }));
+
+    return db.createTable("chunks", rows, { mode: "overwrite" });
 };

@@ -19,11 +19,11 @@ function buildProgram() {
         .option("--fullstack", "Scanner frontend + backend (par défaut)")
         .option("--output <path>", "Chemin export JSON", "codetovecto-output.json")
         .option("--lancedb <path>", "Chemin export LanceDB", "codetovecto-lancedb")
+        .option("--force", "Ignorer le cache et tout revectoriser")
         .action(async function(options) {
             // Chargements à la demande : --help et --version restent instantanés
             const { loadConfig } = require("../config/load");
-            const { resolveScopes } = require("../core/scanner");
-            const pipeline = require("../core/pipeline");
+            const { scan } = require("../core/pipeline");
 
             const root = process.cwd();
             const { file, config, empty } = loadConfig(root);
@@ -35,8 +35,15 @@ function buildProgram() {
                 logger.warn("La config est vide. Si ton projet est en \"type\": \"module\", renomme-la en codetovecto.config.cjs");
             }
 
-            const { scopes } = resolveScopes(config, options);
-            await pipeline(scopes, { ...options, root, config });
+            const result = await scan({
+                root,
+                config,
+                flags: { frontend: options.frontend, backend: options.backend },
+                output: options.output,
+                lancedb: options.lancedb,
+                force: options.force,
+            });
+            if (result.failed.length > 0) process.exitCode = 1;
         });
 
     program
