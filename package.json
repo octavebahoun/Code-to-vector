@@ -1,6 +1,6 @@
 {
   "name": "codetovecto",
-  "version": "2.0.8",
+  "version": "2.0.9",
   "description": "Scan your project and generate a vectorial knowledge base for AI chatbot",
   "author": "Octave Precieux Mahunan BAHOUN-HOUTOUKPE",
   "license": "MIT",
@@ -28,8 +28,11 @@
     "src",
     "templates"
   ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test \"test/**/*.test.js\""
   },
   "dependencies": {
     "@babel/parser": "^7.29.3",
@@ -42,7 +45,7 @@
     "glob": "^13.0.6",
     "node-html-parser": "^7.1.0"
   },
-    "homepage": "https://github.com/octavebahoun/Code-to-vector",
+  "homepage": "https://github.com/octavebahoun/Code-to-vector",
   "repository": {
     "type": "git",
     "url": "https://github.com/octavebahoun/Code-to-vector.git"

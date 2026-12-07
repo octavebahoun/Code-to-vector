@@ -2,21 +2,7 @@
 const jsParser = require("../parsers/js.parser");
 const htmlParser = require("../parsers/html.parser");
 const logger = require("../utils/logger");
-const path = require("path");
-const fs = require("fs");
 const defaults = require("../config/defaults");
-
-// Chargement et fusion de la configuration (defaults + utilisateur)
-let config = { ...defaults };
-const configPath = path.join(process.cwd(), "codetovecto.config.js");
-if (fs.existsSync(configPath)) {
-    try {
-        const userConfig = require(configPath);
-        config = { ...config, ...userConfig };
-    } catch (e) {
-        // En cas d'erreur de require, on conserve les defaults
-    }
-}
 
 const PARSERS = {
     ".js": jsParser,
@@ -26,7 +12,8 @@ const PARSERS = {
     ".html": htmlParser,
 };
 
-module.exports = function chunk(fileObj) {
+// La config (defaults + utilisateur) est fournie par l'appelant : plus de lecture au chargement du module.
+module.exports = function chunk(fileObj, config = defaults) {
     const parser = PARSERS[fileObj.extension];
 
     if (!parser) {

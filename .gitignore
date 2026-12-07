@@ -7,5 +7,8 @@
 .codetovecto-cache.json
 codetovecto-lancedb/
 codetovecto-output.json
+codetovecto-index.json
+codetovecto-chroma/
+*.tgz
 *.xml
 *.txt

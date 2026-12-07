@@ -11,6 +11,9 @@ const logger = require("../utils/logger");
 require("dotenv").config();
 
 module.exports = async function pipeline(folders, options) {
+    const root = options.root || process.cwd();
+    const config = options.config;
+
     // Validation préventive de la clé d'API
     if (!process.env.OPENROUTER_API_KEY) {
         logger.error("La variable d'environnement OPENROUTER_API_KEY est manquante dans votre fichier .env.");
@@ -27,7 +30,7 @@ module.exports = async function pipeline(folders, options) {
     }
 
     // 2. Lecture + Chunker + Cache Check
-    const cache = loadCache();
+    const cache = loadCache(root);
     const newCache = {};
 
     let cachedEmbeddings = [];
@@ -47,7 +50,7 @@ module.exports = async function pipeline(folders, options) {
             newCache[filePath] = cachedEntry;
         } else {
             logger.info(`[SCAN] Analyse et parsing de : ${fileObj.name}`);
-            const chunks = chunker(fileObj);
+            const chunks = chunker(fileObj, config);
             
             if (chunks.length > 0) {
                 chunksToEmbed = chunksToEmbed.concat(chunks);
@@ -83,7 +86,7 @@ module.exports = async function pipeline(folders, options) {
     Object.keys(cache).forEach(function(filePath) {
         if (!newCache[filePath]) {
             const isScannedFolder = folders.some(folder => 
-                filePath.startsWith(folder) || filePath.startsWith(path.join(process.cwd(), folder))
+                filePath.startsWith(folder) || filePath.startsWith(path.join(root, folder))
             );
             if (!isScannedFolder) {
                 newCache[filePath] = cache[filePath];
@@ -92,7 +95,7 @@ module.exports = async function pipeline(folders, options) {
     });
     
     // Sauvegarder le cache mis à jour
-    saveCache(newCache);
+    saveCache(root, newCache);
 
     // 4. Export
     await jsonExporter(allEmbeddings, options.output);

@@ -2,8 +2,6 @@
 const { parse: parseHtmlDoc } = require("node-html-parser");
 const logger = require("../utils/logger");
 
-const BALISES_IMPORTANTES = ["body", "main", "header", "footer", "section", "article", "aside", "nav", "form", "div"];
-
 function isStructuralElement(element) {
     if (!element || !element.tagName) return false;
     const tagName = element.tagName.toLowerCase();

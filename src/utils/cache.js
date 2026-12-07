@@ -3,12 +3,17 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const CACHE_FILE = path.join(process.cwd(), ".codetovecto-cache.json");
+const CACHE_FILE = ".codetovecto-cache.json";
 
-function loadCache() {
-    if (fs.existsSync(CACHE_FILE)) {
+function cachePath(root) {
+    return path.join(root, CACHE_FILE);
+}
+
+function loadCache(root) {
+    const file = cachePath(root);
+    if (fs.existsSync(file)) {
         try {
-            return JSON.parse(fs.readFileSync(CACHE_FILE, "utf8"));
+            return JSON.parse(fs.readFileSync(file, "utf8"));
         } catch (e) {
             // Si le cache est corrompu ou illisible, on repart à vide
         }
@@ -16,9 +21,9 @@ function loadCache() {
     return {};
 }
 
-function saveCache(cacheData) {
+function saveCache(root, cacheData) {
     try {
-        fs.writeFileSync(CACHE_FILE, JSON.stringify(cacheData, null, 2), "utf8");
+        fs.writeFileSync(cachePath(root), JSON.stringify(cacheData, null, 2), "utf8");
     } catch (e) {
         // Ignorer les erreurs d'écriture silencieusement
     }
@@ -31,5 +36,6 @@ function calculateHash(content) {
 module.exports = {
     loadCache,
     saveCache,
-    calculateHash
+    calculateHash,
+    CACHE_FILE,
 };

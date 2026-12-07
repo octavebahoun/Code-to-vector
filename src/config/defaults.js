@@ -7,9 +7,6 @@ module.exports = {
   // Limite tokens par chunk
   maxTokensPerChunk: 512,
 
-  // Provider d'embeddings par défaut
-  defaultProvider: "openai",
-
   // Dossiers à ignorer
   ignoreDirs: ["node_modules", "dist", ".git", "build", ".next"],
 

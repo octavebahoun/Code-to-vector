@@ -1,11 +1,8 @@
 // src/cli/index.js
 const { program } = require("commander");
-const path = require("path");
-const fs = require("fs");
 const pipeline = require("../core/pipeline");
 const logger = require("../utils/logger");
-
-const configPath = path.join(process.cwd(), "codetovecto.config.js");
+const { loadConfig } = require("../config/load");
 
 program
     .name("codetovecto")
@@ -20,26 +17,31 @@ program
     .option("--output <path>", "Chemin export JSON", "codetovecto-output.json")
     .option("--lancedb <path>", "Chemin export LanceDB", "codetovecto-lancedb")
     .action(async function(options) {
-        if (!fs.existsSync(configPath)) {
+        const root = process.cwd();
+        const { file, config, empty } = loadConfig(root);
+
+        if (!file) {
             logger.error("codetovecto.config.js introuvable — lance d'abord : codetovecto init");
             process.exit(1);
         }
+        if (empty) {
+            logger.warn("La config est vide. Si ton projet est en \"type\": \"module\", renomme-la en codetovecto.config.cjs");
+        }
 
-        const config = require(configPath);
         let folders = [];
 
         if (options.frontend) folders = [config.frontend];
         else if (options.backend) folders = [config.backend];
         else folders = [config.frontend, config.backend];
 
-        await pipeline(folders, options);
+        await pipeline(folders, { ...options, root, config });
     });
 
 program
     .command("init")
     .description("Initialiser la config du projet")
     .action(function() {
-        require("../init");
+        require("../init")({ root: process.cwd() });
     });
 
 program.parse(process.argv);
