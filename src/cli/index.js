@@ -1,7 +1,8 @@
 // src/cli/index.js
-const { Command } = require("commander");
+const { Command, Option } = require("commander");
 const pkg = require("../../package.json");
 const logger = require("../utils/logger");
+const { DB_NAMES } = require("../db");
 
 function buildProgram() {
     const program = new Command();
@@ -13,13 +14,15 @@ function buildProgram() {
 
     program
         .command("scan")
-        .description("Scanner, découper, vectoriser et exporter le projet")
+        .description("Scanner, découper, vectoriser et indexer le projet")
         .option("--frontend", "Scanner uniquement le frontend")
         .option("--backend", "Scanner uniquement le backend")
         .option("--fullstack", "Scanner frontend + backend (par défaut)")
-        .option("--output <path>", "Chemin export JSON", "codetovecto-output.json")
-        .option("--lancedb <path>", "Chemin export LanceDB", "codetovecto-lancedb")
-        .option("--force", "Ignorer le cache et tout revectoriser")
+        .addOption(new Option("--db <base>", "Base vectorielle (défaut : db dans la config, sinon json)").choices(DB_NAMES))
+        .option("--output <fichier>", "Index JSON (défaut : codetovecto-output.json)")
+        .option("--lancedb <dossier>", "Index LanceDB (défaut : codetovecto-lancedb)")
+        .option("--chroma-url <url>", "Serveur Chroma (défaut : http://localhost:8000)")
+        .option("--force", "Ignorer le cache et tout revectoriser (remplace aussi une collection Chroma étrangère)")
         .action(async function(options) {
             // Chargements à la demande : --help et --version restent instantanés
             const { loadConfig } = require("../config/load");
@@ -39,8 +42,8 @@ function buildProgram() {
                 root,
                 config,
                 flags: { frontend: options.frontend, backend: options.backend },
-                output: options.output,
-                lancedb: options.lancedb,
+                db: options.db,
+                cli: { output: options.output, lancedb: options.lancedb, chromaUrl: options.chromaUrl },
                 force: options.force,
             });
             if (result.failed.length > 0) process.exitCode = 1;

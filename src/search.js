@@ -2,11 +2,12 @@
 const path = require("path");
 const { loadConfig } = require("./config/load");
 const { getEmbedder } = require("./core/embedder");
+const { getAdapter, DEFAULT_DB } = require("./db");
 
 /**
- * Cherche les chunks les plus proches d'une question.
+ * Cherche les chunks les plus proches d'une question, dans la base où le projet a été indexé.
  * @param {string} question
- * @param {{ root?: string, dbPath?: string, limit?: number }} [options]
+ * @param {{ root?: string, limit?: number, db?: string, dbPath?: string, chromaUrl?: string }} [options]
  * @returns {Promise<{ question: string, context: Array<object> }>}
  */
 module.exports = async function search(question, options = {}) {
@@ -14,31 +15,16 @@ module.exports = async function search(question, options = {}) {
     const limit = options.limit || 5;
     const { config } = loadConfig(root);
 
-    // 1. Vectoriser la question avec le même modèle local que l'indexation
+    const adapter = getAdapter(options.db || config.db || DEFAULT_DB);
+    const target = adapter.resolveTarget({
+        root,
+        config,
+        cli: { output: options.dbPath, lancedb: options.dbPath, chromaUrl: options.chromaUrl },
+    });
+
+    // Même modèle local que l'indexation
     const embedder = await getEmbedder(config.embedding, { maxTokens: config.maxTokensPerChunk, cacheDir: config.modelsDir });
     const vector = await embedder.embedQuery(question);
 
-    // 2. Chercher les chunks proches
-    const lancedb = require("@lancedb/lancedb");
-    const db = await lancedb.connect(path.resolve(root, options.dbPath || "codetovecto-lancedb"));
-    const table = await db.openTable("chunks");
-    let query = table.vectorSearch(vector);
-    if (typeof query.distanceType === "function") query = query.distanceType("cosine");
-    const rows = await query.limit(limit).toArray();
-
-    // 3. Retourner un contexte exploitable
-    return {
-        question,
-        context: rows.map((r) => ({
-            file: r.file,
-            path: r.path,
-            type: r.type,
-            name: r.name,
-            code: r.code,
-            scope: r.scope,
-            startLine: r.startLine,
-            endLine: r.endLine,
-            score: 1 - r._distance,
-        })),
-    };
+    return { question, context: await adapter.search(vector, { root, target, limit }) };
 };

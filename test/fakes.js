@@ -34,16 +34,23 @@ function fakeEmbedder({ name = "fake-model", maxTokens = 256 } = {}) {
     };
 }
 
-/** Destination d'export en mémoire : garde le dernier lot de records. */
-function memorySink() {
-    const sink = {
-        name: null,
+/** Base en mémoire (contrat d'un adapter, sans driver) : garde le dernier lot de records. */
+function memoryAdapter() {
+    const adapter = {
+        name: "memoire",
+        driver: null,
         last: null,
+        resolveTarget: () => ({ path: "memoire" }),
+        describe: () => "mémoire",
         async save(records) {
-            sink.last = records;
+            adapter.last = records;
+            return { count: records.length };
+        },
+        async search() {
+            return [];
         },
     };
-    return sink;
+    return adapter;
 }
 
-module.exports = { fakeEmbedder, fakeVector, memorySink, DIMS };
+module.exports = { fakeEmbedder, fakeVector, memoryAdapter, DIMS };

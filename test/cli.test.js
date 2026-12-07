@@ -29,3 +29,10 @@ test("scan sans config : message clair et code de sortie 1", () => {
     assert.equal(result.status, 1);
     assert.match(result.stdout + result.stderr, /codetovecto init/);
 });
+
+test("scan --db inconnue : refusée avec la liste des bases", () => {
+    const root = tmpProject({ "codetovecto.config.js": "module.exports = { frontend: './src' };" });
+    const result = spawnSync(process.execPath, [CLI, "scan", "--db", "mongo"], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /json, lancedb, chroma/);
+});

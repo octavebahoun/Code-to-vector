@@ -1,5 +1,5 @@
 // src/core/pipeline.js
-// scan : fichiers → chunks → vecteurs (modèle local) → export.
+// scan : fichiers → chunks → vecteurs (modèle local) → index dans la base choisie (--db).
 const fs = require("fs");
 const path = require("path");
 const { loadConfig } = require("../config/load");
@@ -9,6 +9,8 @@ const { getEmbedder } = require("./embedder");
 const { loadCache, saveCache, calculateHash } = require("../utils/cache");
 const { MASK_VERSION } = require("../utils/secrets");
 const { consoleLogger } = require("../utils/logger");
+const { getAdapter, DEFAULT_DB } = require("../db");
+const { loadDriver } = require("../db/driver");
 
 function readSource(file, config, logger) {
     const maxKB = config.maxFileSizeKB || 512;
@@ -37,17 +39,21 @@ function toRecords(files) {
         files[rel].chunks.map((chunk) => ({ ...chunk, scope: files[rel].scope })));
 }
 
-function defaultSinks(root, options) {
-    return [
-        {
-            name: "JSON",
-            save: (records) => require("../exporters/json.exporter")(records, path.resolve(root, options.output || "codetovecto-output.json")),
-        },
-        {
-            name: "LanceDB",
-            save: (records) => require("../exporters/lancedb.exporter")(records, path.resolve(root, options.lancedb || "codetovecto-lancedb")),
-        },
-    ];
+/**
+ * Base de destination, vérifiée AVANT de charger le modèle et de vectoriser :
+ * un driver manquant ou un serveur arrêté échoue tout de suite, pas après 10 minutes de calcul.
+ */
+async function prepareDatabase(root, config, options) {
+    const dbName = options.db || config.db || DEFAULT_DB;
+    const adapter = options.adapter || getAdapter(dbName);
+    const ctx = {
+        root,
+        target: adapter.resolveTarget({ root, config, cli: options.cli || {} }),
+        force: !!options.force,
+    };
+    if (adapter.driver) loadDriver(adapter.driver, { root, db: adapter.name });
+    if (adapter.ping) await adapter.ping(ctx);
+    return { adapter, ctx };
 }
 
 /**
@@ -55,15 +61,20 @@ function defaultSinks(root, options) {
  * @param {string} [options.root] racine du projet (défaut : dossier courant)
  * @param {object} [options.config] config déjà chargée (sinon lue depuis root)
  * @param {object} [options.flags] { frontend, backend } : scopes à scanner (défaut : tous)
- * @param {boolean} [options.force] ignorer le cache
+ * @param {string} [options.db] base : json (défaut), lancedb, chroma (sinon config.db)
+ * @param {object} [options.cli] { output, lancedb, chromaUrl } : où écrire l'index
+ * @param {boolean} [options.force] ignorer le cache (et remplacer une collection Chroma étrangère)
  * @param {object} [options.embedder] embedder déjà prêt (tests)
- * @param {Array<{name, save}>} [options.sinks] destinations de l'export (tests)
- * @returns {Promise<{ records: number, files: number, embedded: number, reused: number, failed: string[] }>}
+ * @param {object} [options.adapter] adapter déjà prêt (tests)
+ * @returns {Promise<{ records: number, files: number, embedded: number, reused: number, failed: string[], db: string, target: object }>}
  */
 async function scan(options = {}) {
     const root = path.resolve(options.root || process.cwd());
     const logger = options.logger || consoleLogger;
     const config = options.config || loadConfig(root).config;
+
+    // 0. Base de destination (driver installé ? serveur joignable ?)
+    const { adapter, ctx } = await prepareDatabase(root, config, options);
 
     // 1. Modèle local, chargé une seule fois
     const embedder = options.embedder || await getEmbedder(config.embedding, {
@@ -168,13 +179,10 @@ async function scan(options = {}) {
         logger.warn(`Cache non sauvegardé : ${err.message}`);
     }
 
-    // 7. Export : TOUT le cache, pas seulement les fichiers scannés à l'instant
+    // 7. Index : TOUT le cache, pas seulement les fichiers scannés à l'instant
     const records = toRecords(nextFiles);
-    const sinks = options.sinks || defaultSinks(root, options);
-    for (const sink of sinks) {
-        await sink.save(records);
-        if (sink.name) logger.info(`Export ${sink.name} : ${records.length} chunks`);
-    }
+    await adapter.save(records, ctx);
+    logger.info(`Index ${adapter.name} : ${records.length} chunks → ${adapter.describe ? adapter.describe(ctx.target) : ""}`);
 
     const fileCount = Object.keys(nextFiles).length;
     logger.info(`Terminé : ${records.length} chunks, ${fileCount} fichiers (${embedded} chunks vectorisés, ${reused} fichiers inchangés)`);
@@ -182,7 +190,7 @@ async function scan(options = {}) {
         logger.error(`${failed.length} fichier(s) non vectorisé(s), retentés au prochain scan : ${failed.join(", ")}`);
     }
 
-    return { records: records.length, files: fileCount, embedded, reused, failed };
+    return { records: records.length, files: fileCount, embedded, reused, failed, db: adapter.name, target: ctx.target };
 }
 
 module.exports = { scan };

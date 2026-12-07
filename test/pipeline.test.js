@@ -6,7 +6,7 @@ const path = require("path");
 const { scan } = require("../src/core/pipeline");
 const defaults = require("../src/config/defaults");
 const { tmpProject, writeFiles, memoryLogger } = require("./helpers");
-const { fakeEmbedder, memorySink } = require("./fakes");
+const { fakeEmbedder, memoryAdapter } = require("./fakes");
 
 const CONFIG = { ...defaults, frontend: "./src", backend: "./server" };
 
@@ -30,8 +30,8 @@ function project() {
     });
 }
 
-async function run(root, { embedder = fakeEmbedder(), flags, sink = memorySink(), logger = memoryLogger(), force } = {}) {
-    const result = await scan({ root, config: CONFIG, embedder, flags, sinks: [sink], logger, force });
+async function run(root, { embedder = fakeEmbedder(), flags, sink = memoryAdapter(), logger = memoryLogger(), force } = {}) {
+    const result = await scan({ root, config: CONFIG, embedder, flags, adapter: sink, logger, force });
     return { result, embedder, sink, logger };
 }
 
@@ -114,4 +114,35 @@ test("les secrets sont masqués avant la vectorisation", async () => {
     const { embedder, sink } = await run(root);
     assert.ok(!embeddedTexts(embedder).some((t) => t.includes("abcdEFGH1234ijklMNOP")));
     assert.match(sink.last.find((r) => r.path === "src/secret.js").code, /\[MASKED_SECRET\]/);
+});
+
+test("base : driver absent → erreur claire AVANT de charger le modèle et de vectoriser", async () => {
+    const root = project();
+    const embedder = fakeEmbedder();
+    const adapter = { ...memoryAdapter(), name: "fantome", driver: "codetovecto-driver-qui-n-existe-pas" };
+    await assert.rejects(
+        scan({ root, config: CONFIG, embedder, adapter, logger: memoryLogger() }),
+        (err) => err.code === "CODETOVECTO_MISSING_DRIVER" && /npm i codetovecto-driver-qui-n-existe-pas/.test(err.message),
+    );
+    assert.equal(embedder.calls.length, 0);
+});
+
+test("base : serveur injoignable → échec AVANT de vectoriser", async () => {
+    const root = project();
+    const embedder = fakeEmbedder();
+    const adapter = { ...memoryAdapter(), ping: async () => { throw new Error("serveur arrêté"); } };
+    await assert.rejects(scan({ root, config: CONFIG, embedder, adapter, logger: memoryLogger() }), /serveur arrêté/);
+    assert.equal(embedder.calls.length, 0);
+});
+
+test("base : --db, puis config.db, puis json par défaut ; base inconnue refusée", async () => {
+    const root = project();
+    const embedder = fakeEmbedder();
+    const logger = memoryLogger();
+    const result = await scan({ root, config: CONFIG, embedder, logger });
+    assert.equal(result.db, "json");
+    assert.ok(fs.existsSync(path.join(root, "codetovecto-output.json")));
+
+    await assert.rejects(scan({ root, config: { ...CONFIG, db: "mongo" }, embedder, logger }), /Base inconnue « mongo »/);
+    await assert.rejects(scan({ root, config: { ...CONFIG, db: "json" }, db: "mongo", embedder, logger }), /Base inconnue « mongo »/);
 });
