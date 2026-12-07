@@ -1,0 +1,60 @@
+# Publie codetovecto sur npm quand tu pousses un tag de version :
+#   git tag v3.0.0 && git push origin v3.0.0
+# Aucun jeton npm à stocker : npm fait confiance à ce workflow (Trusted Publishing)
+# et ajoute une preuve de provenance qui relie la version publiée à son commit.
+#
+# Réglage à faire une seule fois, avec ton compte npm (2FA activée) :
+#   npm trust github codetovecto --file publish.yml --repo octavebahoun/Code-to-vector --allow-publish
+# Fais-le au plus 2 jours avant de pousser le premier tag : sinon npm fait expirer le réglage.
+# Une préversion (ex. 3.1.0-beta.1) part sous le tag npm « next », les autres sous « latest ».
+name: Publier sur npm
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm test
+
+  publish:
+    name: Publication
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # jeton OIDC : c'est lui qui prouve à npm que la publication vient de ce workflow
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24 # Trusted Publishing : Node ≥ 22.14 et npm ≥ 11.5.1
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Vérifier que le tag correspond à la version du package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version $version du package.json"
+            exit 1
+          fi
+      - name: Publier
+        run: |
+          case "$(node -p "require('./package.json').version")" in
+            *-*) npm publish --tag next ;;
+            *) npm publish ;;
+          esac
