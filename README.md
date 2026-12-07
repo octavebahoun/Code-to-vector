@@ -1,8 +1,14 @@
 # codetovecto
 
-> Transforme ton projet en base de connaissances vectorielle locale — prête pour un chatbot IA.
+> Transforme ton projet en base de connaissances vectorielle, prête pour un chatbot IA, **sans clé API et sans envoyer ton code nulle part**.
 
-**codetovecto** scanne ton code source, le découpe intelligemment via AST, génère des embeddings, et les stocke dans une base vectorielle embarquée (LanceDB). Aucun serveur requis. Aucune donnée envoyée ailleurs que ta clé OpenRouter.
+codetovecto lit ton code et le découpe fonction par fonction grâce à l'AST. Il calcule les embeddings **sur ta machine**, avec un petit modèle local, puis les range dans la base de ton choix : un fichier JSON, LanceDB ou Chroma. Ton chatbot y retrouve ensuite les bons morceaux de code avec `search()`.
+
+- **Local-first** : le modèle est téléchargé une seule fois (≈ 90 Mo). Ensuite, plus aucun appel réseau.
+- **Secrets masqués** avant l'indexation : clés privées PEM, jetons AWS, GitHub, Slack, Google, OpenAI, Stripe…
+- **Incrémental** : un nouveau scan ne revectorise que les fichiers modifiés.
+
+> Tu viens de la 2.x ? Lis le [CHANGELOG](CHANGELOG.md), en particulier la note de sécurité.
 
 ---
 
@@ -10,321 +16,260 @@
 
 - [Installation](#installation)
 - [Démarrage rapide](#démarrage-rapide)
+- [Choisir sa base](#choisir-sa-base)
 - [Configuration](#configuration)
 - [Commandes](#commandes)
-- [Ce que ça génère](#ce-que-ça-génère)
 - [Utilisation dans ton projet](#utilisation-dans-ton-projet)
+- [Ce que ça génère](#ce-que-ça-génère)
 - [Comment ça marche](#comment-ça-marche)
-- [Fichiers supportés](#fichiers-supportés)
-- [Fichiers ignorés](#fichiers-ignorés)
-- [Auteur](#auteur)
-- [Licence](#licence)
+- [Fichiers supportés et ignorés](#fichiers-supportés-et-ignorés)
 
 ---
 
 ## Installation
 
-```bash
-npm install -g codetovecto
-```
-
-Ou sans installation globale :
+Il faut **Node.js 22 ou plus**.
 
 ```bash
-npx codetovecto
+npm install codetovecto
 ```
+
+L'installation pèse lourd (plusieurs centaines de Mo, surtout le moteur ONNX) : c'est le prix des embeddings locaux. Si tu n'utilises que la CLI, `--save-dev` suffit. Si ton application appelle `search()`, garde codetovecto dans les dépendances normales.
 
 ---
 
 ## Démarrage rapide
 
-### Étape 1 — Initialise le projet
-
-Lance cette commande à la racine de ton projet :
-
 ```bash
+# 1. Crée la config et l'exemple d'intégration
 npx codetovecto init
+
+# 2. Indexe le projet (le modèle est téléchargé au premier lancement)
+npx codetovecto scan
+
+# 3. Vérifie ce que trouvera ton chatbot
+npx codetovecto search "comment fonctionne le login ?"
 ```
 
-Deux fichiers sont générés automatiquement :
+L'étape 1 crée deux fichiers. Dans un projet en `"type": "module"`, ce sont des `.cjs` :
 
 | Fichier | Rôle |
 |---|---|
-| `codetovecto.config.js` | Configuration des dossiers à scanner |
-| `codetovecto-exemple.js` | Exemple d'intégration RAG avec un LLM |
+| `codetovecto.config.js` | les dossiers à indexer, la base, le modèle |
+| `codetovecto-exemple.js` | un exemple de chatbot qui répond avec le contexte trouvé |
 
----
-
-### Étape 2 — Configure les dossiers
-
-Ouvre `codetovecto.config.js` et indique les dossiers de ton projet :
+Ouvre ensuite `codetovecto.config.js` et indique tes dossiers :
 
 ```js
 module.exports = {
-  frontend: "./src",       // dossier frontend (React, Vue, etc.)
-  backend: "./server",     // dossier backend (Express, etc.)
+  frontend: "./src",    // supprime la ligne d'un dossier que tu n'as pas
+  backend: "./server",
+  db: "json",
 };
 ```
 
 ---
 
-### Étape 3 — Ajoute ta clé API
+## Choisir sa base
 
-Crée un fichier `.env` à la racine de ton projet :
+| Base | À installer | Quand la choisir |
+|---|---|---|
+| `json` (défaut) | rien | petits et moyens projets, index à versionner ou à embarquer |
+| `lancedb` | `npm i @lancedb/lancedb` | gros projets ; base embarquée dans un dossier, sans serveur |
+| `chroma` | `npm i chromadb` | tu as déjà un serveur Chroma, ou tu veux en partager un |
 
-```env
-OPENROUTER_API_KEY=sk-or-v1-xxxxxxxxxxxxxxxx
-```
+La base se choisit dans la config (`db: "lancedb"`) ou au scan (`--db lancedb`). Changer de base ne revectorise rien : les vecteurs viennent du cache.
 
-> Ta clé API est fournie gratuitement par [OpenRouter](https://openrouter.ai).
-> Les embeddings utilisent le modèle `nvidia/llama-nemotron-embed-vl-1b-v2:free` — **gratuit**.
-
----
-
-### Étape 4 — Lance le scan
+**Chroma** a besoin de son serveur, au scan comme à la recherche :
 
 ```bash
-# Scanner uniquement le frontend
-npx codetovecto scan --frontend
-
-# Scanner uniquement le backend
-npx codetovecto scan --backend
-
-# Scanner les deux
-npx codetovecto scan --fullstack
+npx chroma run --path ./codetovecto-chroma
+npx codetovecto scan --db chroma
 ```
+
+Chaque projet a sa propre collection, `codetovecto-<nom du dossier>`. codetovecto refuse de remplacer une collection qu'il n'a pas créée, sauf avec `--force`.
 
 ---
 
 ## Configuration
 
-Voici toutes les options disponibles dans `codetovecto.config.js` :
+Toutes les options de `codetovecto.config.js`, avec leur valeur par défaut :
 
 ```js
 module.exports = {
-  frontend: "./src",      // chemin vers ton dossier frontend
-  backend: "./server",    // chemin vers ton dossier backend
-  
-  // Options de filtrage de taille de chunk
-  minLines: 5,            // Nombre de lignes minimales pour conserver un chunk (défaut : 5)
-  minCharacters: 120,     // Nombre de caractères minimaux pour conserver un chunk (défaut : 120)
+  frontend: "./src",             // dossiers à indexer
+  backend: "./server",
+
+  db: "json",                    // "json" | "lancedb" | "chroma"
+  chroma: {
+    url: "http://localhost:8000",   // ou la variable d'environnement CHROMA_URL
+    collection: "codetovecto-<dossier>",
+  },
+
+  embedding: {
+    model: "Xenova/all-MiniLM-L6-v2", // tout modèle feature-extraction de Transformers.js
+  },
+  modelsDir: undefined,          // défaut : ~/.cache/codetovecto/models (ou CODETOVECTO_MODELS_DIR)
+
+  maxTokensPerChunk: 256,        // taille maximale d'un chunk, en tokens du modèle
+  overlapLines: 2,               // lignes reprises quand un bloc trop long est coupé
+  minLines: 5,                   // taille minimale d'un chunk : lignes de vrai code…
+  minCharacters: 120,            // … et caractères
+  maxFileSizeKB: 512,            // fichiers plus gros ignorés
+
+  extensions: [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".html"],
+  ignoreDirs: ["node_modules", "dist", ".git", "build", ".next", "coverage"],
+  ignoreFiles: ["*.min.js", "*.d.ts", "*.d.mts", "*.d.cts", "codetovecto.config.*", "codetovecto-exemple.*"],
+  ignore: [],                    // motifs glob à ignorer en plus, ex. ["**/*.stories.js"]
 };
 ```
 
-Les options avancées (chemin d'export, limite de tokens, provider) se configurent via les flags CLI.
+Changer de modèle, ou une option de découpage, vide le cache : tout est revectorisé au scan suivant.
 
 ---
 
 ## Commandes
 
-### `codetovecto init`
+### `codetovecto init [--force]`
 
-Initialise le projet en générant les fichiers de démarrage.
+Crée la config et l'exemple. `--force` régénère l'exemple. La config n'est jamais écrasée.
 
-```bash
-npx codetovecto init
-```
+### `codetovecto scan [options]`
 
----
-
-### `codetovecto scan`
-
-Lance le scan, le parsing AST, la génération des embeddings et l'export.
-
-```bash
-npx codetovecto scan [options]
-```
+Scanne, découpe, vectorise et indexe le projet.
 
 | Option | Description | Défaut |
 |---|---|---|
-| `--frontend` | Scanner le dossier frontend | — |
-| `--backend` | Scanner le dossier backend | — |
-| `--fullstack` | Scanner frontend + backend | ✅ par défaut |
-| `--output <path>` | Chemin du fichier JSON exporté | `codetovecto-output.json` |
-| `--lancedb <path>` | Chemin de la base LanceDB | `codetovecto-lancedb/` |
+| `--frontend` / `--backend` | indexer un seul dossier (les autres restent dans l'index) | les deux |
+| `--db <base>` | `json`, `lancedb` ou `chroma` | `db` de la config, sinon `json` |
+| `--output <fichier>` | fichier de l'index JSON | `codetovecto-output.json` |
+| `--lancedb <dossier>` | dossier de l'index LanceDB | `codetovecto-lancedb` |
+| `--chroma-url <url>` | serveur Chroma | `http://localhost:8000` |
+| `--force` | ignorer le cache et tout revectoriser | — |
 
-**Exemples :**
+Le code de sortie vaut 1 si un fichier n'a pas pu être vectorisé. Ce fichier est retenté au scan suivant.
 
-```bash
-npx codetovecto scan --frontend
-npx codetovecto scan --fullstack --output ./data/knowledge.json
-```
+### `codetovecto search "question" [--limit n] [--json]`
 
----
-
-## Ce que ça génère
-
-### `codetovecto-output.json`
-
-Un fichier JSON contenant tous les chunks vectorisés de ton projet :
-
-```json
-[
-  {
-    "name": "useAuth",
-    "type": "arrow-function",
-    "file": "useAuth.js",
-    "path": "/src/hooks/useAuth.js",
-    "code": "const useAuth = () => { ... }",
-    "embedding": [0.021, -0.043, 0.091, "..."]
-  }
-]
-```
-
-Ce fichier est portable — tu peux le versionner ou le partager.
-
----
-
-### `codetovecto-lancedb/`
-
-Une base vectorielle locale embarquée générée par [LanceDB](https://lancedb.com).
-
-```
-codetovecto-lancedb/
-└── chunks.lance/
-    ├── data/
-    ├── _transactions/
-    └── _versions/
-```
-
-- **Aucun serveur requis** — tout tourne en local
-- **Recherche en millisecondes** — même sur de grandes codebases
-- **Persistant** — le dossier se recharge à chaque appel
+Affiche les chunks les plus proches de la question, avec leur score et leurs lignes. `--json` donne le résultat brut, pour un script.
 
 ---
 
 ## Utilisation dans ton projet
 
-### Recherche vectorielle
-
 ```js
 const search = require("codetovecto/search");
 
-const resultat = await search("comment fonctionne le login ?");
-
-console.log(resultat.question); // "comment fonctionne le login ?"
-console.log(resultat.context);  // tableau des chunks les plus proches
+const { context } = await search("comment fonctionne le login ?", { limit: 5 });
 ```
 
-### Structure du résultat
+`search()` lit le manifeste écrit par `scan`. Il interroge donc la bonne base, avec le modèle qui a construit l'index. Il n'écrit rien dans la console de ton application.
+
+| Option | Description | Défaut |
+|---|---|---|
+| `root` | dossier du projet indexé | dossier courant |
+| `limit` | nombre de résultats | `5` |
+| `verbose` | afficher le chargement du modèle | `false` |
+
+Résultat :
 
 ```js
 {
   question: "comment fonctionne le login ?",
   context: [
     {
+      id: "src/services/auth.js#2",
       name: "handleLogin",
-      type: "arrow-function",
+      type: "function",
       file: "auth.js",
-      path: "/src/services/auth.js",
-      code: "const handleLogin = async (email, password) => { ... }"
+      path: "src/services/auth.js",
+      scope: "frontend",
+      startLine: 12,
+      endLine: 38,
+      code: "export async function handleLogin(email, password) { … }",
+      score: 0.62,               // similarité cosinus, du plus proche au plus lointain
     },
-    // ...4 autres chunks proches
-  ]
+    // …
+  ],
 }
 ```
 
-### Options disponibles
+Sans index, `search()` lève une erreur de code `CODETOVECTO_NO_INDEX`.
 
-```js
-const resultat = await search("ta question", {
-  dbPath: "./codetovecto-lancedb",  // chemin de la base (défaut)
-  limit: 5,                          // nombre de chunks retournés (défaut: 5)
-});
+### Brancher un LLM
+
+`codetovecto-exemple.js` envoie la question et le contexte trouvé à n'importe quel serveur compatible OpenAI : Ollama, LM Studio, vLLM, un service en ligne…
+
+```bash
+# Avec Ollama en local
+LLM_MODEL=llama3.2 node codetovecto-exemple.js "comment fonctionne le login ?"
+
+# Avec un autre serveur
+LLM_BASE_URL=https://ton-serveur/v1 LLM_MODEL=… LLM_API_KEY=… node codetovecto-exemple.js "…"
 ```
 
-### Intégration avec un LLM
+Ces variables peuvent aussi aller dans un fichier `.env`. Sans `LLM_MODEL`, l'exemple affiche seulement les chunks trouvés.
 
-Consulte le fichier `codetovecto-exemple.js` généré par `init` pour un exemple complet d'intégration avec OpenRouter, OpenAI, ou tout autre LLM.
+---
 
-```js
-// codetovecto-exemple.js (simplifié)
-const search = require("codetovecto/search");
+## Ce que ça génère
 
-const resultat = await search("comment fonctionne le scanner ?");
+| Fichier | Rôle | À versionner ? |
+|---|---|---|
+| `codetovecto-output.json` (`json`) | l'index : un chunk par ligne, avec son vecteur | si ton app embarque l'index |
+| `codetovecto-lancedb/` (`lancedb`) | l'index LanceDB | idem |
+| `codetovecto-chroma/` (`chroma`) | les données du serveur Chroma, s'il est lancé avec ce dossier | non |
+| `codetovecto-index.json` | le manifeste : base, emplacement, modèle ; lu par `search()` | avec l'index |
+| `.codetovecto-cache.json` | le cache des vecteurs déjà calculés | non |
 
-const contexte = resultat.context
-  .map(c => `// ${c.file}\n${c.code}`)
-  .join("\n\n");
-
-// Injecte `contexte` dans le prompt de ton LLM
-```
+Un scan **remplace** tout l'index. Si le scan échoue, l'index précédent et son manifeste restent intacts.
 
 ---
 
 ## Comment ça marche
 
-> [!TIP]
-> **Système de Cache Intelligent** : Un fichier `.codetovecto-cache.json` est généré localement. Il enregistre le hash MD5 de chaque fichier scanné avec ses chunks et embeddings. Lors des scans futurs, seuls les fichiers modifiés ou nouveaux interrogent l'API d'OpenRouter, rendant l'exécution instantanée (moins de 3 secondes pour les fichiers inchangés).
-
 ```
 npx codetovecto scan
-         ↓
-  Scan des fichiers
-  (filtre node_modules, dist, .env...)
-         ↓
-  Vérification du cache MD5
-         ↓
-  Lecture du contenu brut (si changé)
-         ↓
-  Parsing AST
-  (Babel parser — JS, JSX, TS, TSX)
-  (node-html-parser — HTML)
-         ↓
-  Chunking intelligent
-  fonction par fonction,
-  composant par composant
-         ↓
-  Génération des embeddings
-  via OpenRouter (uniquement pour les nouveaux chunks)
-         ↓
-  Export JSON + LanceDB local
-         ↓
-  search("ta question")
-  → vecteur → similarité cosinus
-  → chunks les plus proches
-  → contexte prêt pour ton LLM
+   │
+   ├─ vérifie la base (driver installé ? serveur joignable ?)
+   ├─ liste les fichiers (dossiers et motifs ignorés retirés)
+   ├─ cache : un fichier dont le contenu n'a pas changé est repris tel quel
+   ├─ découpe chaque nouveau fichier :
+   │     analyse (Babel pour JS/TS, node-html-parser pour HTML)
+   │     → masquage des secrets
+   │     → « émettre ou descendre » : une fonction, une classe ou une méthode qui tient
+   │       dans 256 tokens devient un chunk entier ; sinon on descend dans ses sous-parties
+   │     → un bloc encore trop long est coupé par lignes (2 lignes de chevauchement)
+   ├─ vectorise en local, par lots (Transformers.js)
+   └─ écrit l'index dans la base choisie, puis le manifeste
+
+search("question") → vecteur de la question → similarité cosinus → chunks les plus proches
 ```
 
----
-
-## Fichiers supportés
-
-| Extension | Type | Support |
-|---|---|---|
-| `.js` | JavaScript | ✅ |
-| `.jsx` | React | ✅ |
-| `.ts` | TypeScript | ✅ |
-| `.tsx` | React + TypeScript | ✅ |
-| `.html` | HTML | ✅ |
-| `.php` | PHP | 🔜 prochaine version |
-| `.py` | Python | 🔜 prochaine version |
+Chaque chunk est vectorisé avec un en-tête comme `// src/services/auth.js · method AuthService.login`, qui donne au modèle le contexte du fichier.
 
 ---
 
-## Fichiers ignorés
+## Fichiers supportés et ignorés
 
-codetovecto ignore automatiquement ces dossiers et fichiers :
+**Supportés :** `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.html`.
 
-**Dossiers :** `node_modules`, `dist`, `.git`, `build`, `.next`
+**Ignorés par défaut :**
 
-**Fichiers :** `package-lock.json`, `.env`, `.env.example`, `.gitignore`, ainsi que tous les fichiers correspondant aux motifs globaux `*.json`, `*.xml` et `*.txt`.
+- les dossiers `node_modules`, `dist`, `.git`, `build`, `.next` et `coverage` ;
+- les fichiers `*.min.js`, `*.d.ts`, `*.d.mts`, `*.d.cts`, `codetovecto.config.*` et `codetovecto-exemple.*` ;
+- les fichiers de plus de 512 Ko.
 
 ---
 
-## Author
+## Auteur
 
 Octave Précieux Mahunan BAHOUN HOUTOUKPE
 
-- GitHub: https://github.com/octavebahoun
-- LinkedIn: https://www.linkedin.com/in/octave-précieux-mahunan-bahoun-houtoukpe-b9114b337/
+- GitHub : https://github.com/octavebahoun
+- LinkedIn : https://www.linkedin.com/in/octave-précieux-mahunan-bahoun-houtoukpe-b9114b337/
 
-## Support
-
-For bugs, feature requests or collaboration:
-https://github.com/octavebahoun/Code-to-vector/issues
-
----
+Bugs, idées, collaboration : https://github.com/octavebahoun/Code-to-vector/issues
 
 ## Licence
 

@@ -1,7 +1,7 @@
 {
   "name": "codetovecto",
-  "version": "2.0.9",
-  "description": "Scan your project and generate a vectorial knowledge base for AI chatbot",
+  "version": "3.0.0",
+  "description": "Local-first: index your codebase into a vector database (JSON, LanceDB or Chroma) with local embeddings, ready for a RAG chatbot",
   "author": "Octave Precieux Mahunan BAHOUN-HOUTOUKPE",
   "license": "MIT",
   "type": "commonjs",
@@ -10,13 +10,17 @@
   },
   "keywords": [
     "ai",
+    "rag",
     "vector",
+    "embedding",
+    "local-first",
+    "semantic-search",
     "chatbot",
     "cli",
-    "embedding",
-    "rag",
+    "ast",
     "lancedb",
-    "ast"
+    "chromadb",
+    "transformers"
   ],
   "main": "src/index.js",
   "exports": {
@@ -27,7 +31,8 @@
   "files": [
     "bin",
     "src",
-    "templates"
+    "templates",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=22"
@@ -38,7 +43,6 @@
   "dependencies": {
     "@babel/parser": "^7.29.3",
     "@huggingface/transformers": "^4.3.2",
-    "axios": "^1.16.1",
     "chalk": "^4.1.2",
     "commander": "^14.0.3",
     "glob": "^13.0.6",

@@ -1,11 +1,5 @@
+// Config utilisée pour indexer codetovecto lui-même : npx codetovecto scan, dans ce dépôt
 module.exports = {
-    mode: "frontend", // frontend | backend | fullstack
-    output: "json", // json | chroma
     frontend: "./src",
-    backend: "./server",
-    api: "./app/api",
-    views: "./app",
-    php: {
-        mode: "backend" // backend | frontend | mixed
-    }
+    db: "json",
 };

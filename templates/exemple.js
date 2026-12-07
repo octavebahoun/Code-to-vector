@@ -1,104 +1,89 @@
-// codetovecto-exemple.js
-const axios = require("axios");
-require("dotenv").config();
+// codetovecto-exemple — pose une question sur ton code à un LLM, avec le contexte trouvé par codetovecto.
+//
+// Marche avec tout serveur compatible OpenAI (/v1/chat/completions) : Ollama, LM Studio, vLLM, un service en ligne…
+// Variables lues dans l'environnement ou dans un fichier .env :
+//   LLM_MODEL     le modèle à utiliser, par exemple llama3.2 (sans lui : seuls les chunks trouvés sont affichés)
+//   LLM_BASE_URL  défaut : http://localhost:11434/v1 (Ollama) ; LM Studio : http://localhost:1234/v1
+//   LLM_API_KEY   facultatif, pour un service en ligne
+//
+// Lancer : node codetovecto-exemple.js "comment marche l'authentification ?"
+const search = require("codetovecto/search");
 
-// Chargement de la fonction de recherche du package codetovecto
-let search;
 try {
-    search = require("codetovecto/search");
-} catch (err) {
-    // Fallback pour le développement local dans le dépôt du package
-    search = require("./src/search");
+    process.loadEnvFile(); // .env facultatif
+} catch {
+    // pas de .env : on garde l'environnement tel quel
+}
+
+const BASE_URL = (process.env.LLM_BASE_URL || "http://localhost:11434/v1").replace(/\/+$/, "");
+const MODEL = process.env.LLM_MODEL;
+const API_KEY = process.env.LLM_API_KEY;
+// Au-delà, les petits modèles locaux perdent le fil
+const MAX_CONTEXT_CHARS = 12000;
+
+function buildContext(chunks) {
+    const parts = [];
+    let size = 0;
+    for (const c of chunks) {
+        const part = `// ${c.path}:${c.startLine}-${c.endLine} (${c.type} ${c.name})\n${c.code}`;
+        if (parts.length > 0 && size + part.length > MAX_CONTEXT_CHARS) break;
+        parts.push(part);
+        size += part.length;
+    }
+    return parts.join("\n\n");
 }
 
 /**
- * Pose une question sur la codebase et retourne la réponse générée par l'IA
- * ainsi que les morceaux de code (chunks) pertinents utilisés comme contexte.
- * 
- * @param {string} question La question à poser sur le code
- * @param {object} options Options de recherche (ex: limit, dbPath)
- * @returns {Promise<{answer: string, chunks: Array}>}
+ * @param {string} question
+ * @param {object} [options] options de search() : limit, root…
+ * @returns {Promise<{ answer: string|null, chunks: Array }>} answer = null si aucun LLM n'est configuré
  */
 async function askAI(question, options = {}) {
-    try {
-        // 1. Rechercher les morceaux de code pertinents dans la base vectorielle LanceDB
-        const searchResult = await search(question, options);
-        if (!searchResult || !searchResult.context || searchResult.context.length === 0) {
-            return {
-                answer: "Aucun morceau de code pertinent n'a été trouvé dans la base pour répondre à cette question.",
-                chunks: []
-            };
-        }
+    const { context: chunks } = await search(question, { limit: 5, ...options });
+    if (chunks.length === 0) return { answer: "L'index est vide : lance npx codetovecto scan.", chunks };
+    if (!MODEL) return { answer: null, chunks };
 
-        console.log(`[INFO] Envoi de ${searchResult.context.length} chunks en contexte au LLM...`);
-
-        // 2. Construire le contexte de code pour alimenter le prompt du LLM
-        const contexte = searchResult.context
-            .map(c => `// Fichier : ${c.file} (${c.type})\n${c.code}`)
-            .join("\n\n");
-
-        // 3. Envoyer la question avec le contexte de code au LLM (via OpenRouter)
-        const response = await axios.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            {
-                model: "openrouter/owl-alpha",
-                messages: [
-                    {
-                        role: "system",
-                        content: "Tu es un assistant spécialisé dans l'analyse de codebase. Réponds de façon précise et technique en te basant uniquement sur le contexte de code fourni.",
-                    },
-                    {
-                        role: "user",
-                        content: `Contexte de code :\n${contexte}\n\nQuestion : ${question}`,
-                    }
-                ],
-            },
-            {
-                headers: {
-                    "Authorization": "Bearer " + process.env.OPENROUTER_API_KEY,
-                    "Content-Type": "application/json",
+    const response = await fetch(`${BASE_URL}/chat/completions`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            ...(API_KEY ? { Authorization: `Bearer ${API_KEY}` } : {}),
+        },
+        body: JSON.stringify({
+            model: MODEL,
+            messages: [
+                {
+                    role: "system",
+                    content: "Tu réponds aux questions sur une base de code. Appuie-toi uniquement sur les extraits fournis "
+                        + "et cite les fichiers. Si les extraits ne suffisent pas, dis-le.",
                 },
-            }
-        );
-
-        if (response.data && response.data.choices && response.data.choices[0] && response.data.choices[0].message) {
-            return {
-                answer: response.data.choices[0].message.content,
-                chunks: searchResult.context,
-            };
-        } else {
-            const apiError = response.data && response.data.error && response.data.error.message;
-            throw new Error(apiError ? `Erreur API OpenRouter : ${apiError}` : "Réponse de l'API malformée (absence du tableau choices)");
-        }
-
-    } catch (error) {
-        let detail = "";
-        if (error.response && error.response.data && error.response.data.error && error.response.data.error.message) {
-            detail = ` (${error.response.data.error.message})`;
-        }
-        return {
-            answer: "Une erreur est survenue lors de la génération de la réponse : " + error.message + detail,
-            chunks: []
-        };
+                { role: "user", content: `Extraits de code :\n\n${buildContext(chunks)}\n\nQuestion : ${question}` },
+            ],
+        }),
+        signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) {
+        throw new Error(`Le LLM a répondu ${response.status} (${BASE_URL}) : ${(await response.text()).slice(0, 300)}`);
     }
+    const data = await response.json();
+    const answer = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!answer) throw new Error("Réponse inattendue du LLM : pas de choices[0].message.content");
+    return { answer, chunks };
 }
 
-// Permet d'exécuter directement ce fichier en ligne de commande : node codetovecto-exemple.js "ma question"
 if (require.main === module) {
-    const question = process.argv[2] || "Comment est structuré le pipeline ?";
-    console.log(`Pose de la question : "${question}"...\n`);
-
+    const question = process.argv.slice(2).join(" ") || "Comment est organisé ce projet ?";
     askAI(question)
-        .then(result => {
-            console.log("=== RÉPONSE DE L'IA ===");
-            console.log(result.answer);
-            console.log("\n=== MORCEAUX DE CODE UTILISÉS ===");
-            result.chunks.forEach((c, i) => {
-                console.log(`[${i + 1}] ${c.file} -> ${c.name} (${c.type})`);
-            });
+        .then(({ answer, chunks }) => {
+            console.log(`Question : ${question}\n`);
+            chunks.forEach((c, i) => console.log(`[${i + 1}] ${c.score.toFixed(3)}  ${c.path}:${c.startLine}-${c.endLine}  ${c.type} ${c.name}`));
+            console.log(answer === null
+                ? "\nAucun LLM configuré : définis LLM_MODEL (et LLM_BASE_URL si ce n'est pas Ollama) pour obtenir une réponse."
+                : `\n${answer}`);
         })
-        .catch(err => {
-            console.error("Erreur d'exécution :", err);
+        .catch((err) => {
+            console.error(err.message);
+            process.exitCode = 1;
         });
 }
 

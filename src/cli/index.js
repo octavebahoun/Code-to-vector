@@ -79,9 +79,10 @@ function buildProgram() {
 
     program
         .command("init")
-        .description("Initialiser la config du projet")
-        .action(function() {
-            require("../init")({ root: process.cwd() });
+        .description("Créer la config et l'exemple d'intégration dans le projet")
+        .option("--force", "Régénérer l'exemple (la config n'est jamais écrasée)")
+        .action(function(options) {
+            require("../init")({ root: process.cwd(), force: options.force });
         });
 
     return program;
