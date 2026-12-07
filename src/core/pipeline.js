@@ -10,9 +10,10 @@ const { loadCache, saveCache, calculateHash } = require("../utils/cache");
 const logger = require("../utils/logger");
 require("dotenv").config();
 
-module.exports = async function pipeline(folders, options) {
+module.exports = async function pipeline(scopes, options) {
     const root = options.root || process.cwd();
     const config = options.config;
+    const folders = scopes.map((s) => s.folder);
 
     // Validation préventive de la clé d'API
     if (!process.env.OPENROUTER_API_KEY) {
@@ -23,7 +24,8 @@ module.exports = async function pipeline(folders, options) {
     logger.info("Démarrage du pipeline...");
 
     // 1. Scan
-    const files = scanner(folders);
+    const files = scanner.scanFiles({ root, scopes, config, logger }).map((f) => f.abs);
+    logger.info(files.length + " fichiers trouvés");
     if (files.length === 0) {
         logger.warn("Aucun fichier trouvé");
         return;

@@ -1,43 +1,65 @@
 // src/utils/secrets.js
+// Masque les secrets avant indexation : le code indexé peut finir dans un fichier partagé ou versionné.
 
-const SECRET_PATTERNS = [
-    /-----BEGIN [A-Z ]+ PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+ PRIVATE KEY-----/gi,
-    /AKIA[0-9A-Z]{16}/g,
-    /sk_live_[0-9a-zA-Z]{24}/g,
-    /sk-or-v1-[0-9a-zA-Z]{64}/g,
-    /sk-[0-9a-zA-Z]{48}/g,
-    // Variables style key/secret/token affectées à une chaîne littérale
-    /(key|secret|token|password|passwd|auth|api_key|apikey|private_key|privatekey)\s*[:=]\s*['"`][a-zA-Z0-9_\-\.\=\+\/]{16,}['"`]/gi
+const MASK = "[MASKED_SECRET]";
+
+// À incrémenter dès que les règles changent : le cache est alors invalidé et tout le code re-masqué.
+const MASK_VERSION = 2;
+
+// Remplace en gardant le même nombre de lignes, pour que les numéros de ligne des chunks restent justes.
+function maskKeepingLines(match) {
+    const newlines = (match.match(/\n/g) || []).length;
+    return MASK + "\n".repeat(newlines);
+}
+
+const RULES = [
+    // Clé privée PEM complète : PKCS#8 (BEGIN PRIVATE KEY), PKCS#1 (BEGIN RSA PRIVATE KEY), EC, OPENSSH, PGP…
+    // Le bloc entier est remplacé, en-têtes compris (la v2 gardait le début de la clé).
+    {
+        re: /-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?-----END \1-----/g,
+        replace: maskKeepingLines,
+    },
+    // Clé privée tronquée (pas de ligne END) : on masque l'en-tête et tout le corps base64 qui suit
+    {
+        re: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\\r|\\n|\r|\n|[A-Za-z0-9+\/=])*/g,
+        replace: maskKeepingLines,
+    },
+    // Jetons reconnaissables à leur préfixe
+    { re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },                          // AWS
+    { re: /\b[rs]k_live_[0-9a-zA-Z]{24,}\b/g },                        // Stripe
+    { re: /\bsk-or-v1-[0-9a-zA-Z]{64}\b/g },                           // OpenRouter
+    { re: /\bsk-(?:proj|svcacct|admin|ant)-[A-Za-z0-9_-]{20,}/g },     // OpenAI, Anthropic
+    { re: /\bsk-[A-Za-z0-9]{48}\b/g },                                 // OpenAI (ancien format)
+    { re: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b/g }, // GitHub
+    { re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g },                         // Slack
+    { re: /\bAIza[0-9A-Za-z_-]{35}\b/g },                              // Google
+    // Valeur littérale affectée à un nom qui évoque un secret : on garde le nom et les guillemets
+    {
+        re: /((?:key|secret|token|password|passwd|pwd|auth|credentials?)['"`]?\s*[:=]\s*)(['"`])([A-Za-z0-9_\-.=+\/]{16,})\2/gi,
+        replace: (match, prefix, quote) => prefix + quote + MASK + quote,
+    },
 ];
 
 function maskSecrets(code) {
-    if (typeof code !== "string") {
+    if (typeof code !== "string" || code.length === 0) {
         return { maskedCode: code, detected: false };
     }
 
-    let maskedCode = code;
     let detected = false;
+    let maskedCode = code;
 
-    SECRET_PATTERNS.forEach(pattern => {
-        if (pattern.test(maskedCode)) {
+    for (const rule of RULES) {
+        maskedCode = maskedCode.replace(rule.re, (...args) => {
             detected = true;
-            // Pour chaque correspondance, on remplace de manière sécurisée
-            maskedCode = maskedCode.replace(pattern, (match) => {
-                // Si c'est une affectation de type clé:valeur ou clé=valeur
-                if (match.includes(":") || match.includes("=")) {
-                    const delimiter = match.includes(":") ? ":" : "=";
-                    const parts = match.split(delimiter);
-                    const key = parts[0];
-                    return `${key}${delimiter} "[MASKED_SECRET]"`;
-                }
-                return "[MASKED_SECRET]";
-            });
-        }
-    });
+            return rule.replace ? rule.replace(...args) : MASK;
+        });
+    }
 
     return { maskedCode, detected };
 }
 
 module.exports = {
-    maskSecrets
+    maskSecrets,
+    MASK,
+    MASK_VERSION,
 };

@@ -18,10 +18,11 @@
     "lancedb",
     "ast"
   ],
-  "main": "src/cli/index.js",
+  "main": "src/index.js",
   "exports": {
-    ".": "./src/cli/index.js",
-    "./search": "./src/search.js"
+    ".": "./src/index.js",
+    "./search": "./src/search.js",
+    "./package.json": "./package.json"
   },
   "files": [
     "bin",

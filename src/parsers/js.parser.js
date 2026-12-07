@@ -130,14 +130,46 @@ function ajouterChunkSiValide(chunkData, codeSnippet, config, chunks) {
     }
 }
 
+// Plugins Babel selon l'extension : activer "jsx" sur un .ts casse les assertions <T>valeur.
+function pluginSets(extension) {
+    switch (extension) {
+        case ".ts":
+        case ".mts":
+        case ".cts":
+            return [["typescript", "decorators-legacy"]];
+        case ".tsx":
+            return [["typescript", "jsx", "decorators-legacy"]];
+        default:
+            // .js/.jsx/.mjs/.cjs : JSX d'abord, puis Flow en secours
+            return [["jsx", "decorators-legacy"], ["jsx", "flow", "decorators-legacy"]];
+    }
+}
+
+function parseSource(content, extension) {
+    let lastError;
+    for (const plugins of pluginSets(extension)) {
+        try {
+            return parser.parse(content, {
+                sourceType: "module",
+                plugins,
+                errorRecovery: true,
+                allowReturnOutsideFunction: true,
+                allowAwaitOutsideFunction: true,
+                allowImportExportEverywhere: true,
+                allowUndeclaredExports: true,
+            });
+        } catch (err) {
+            lastError = err;
+        }
+    }
+    throw lastError;
+}
+
 module.exports = function parse(fileObj, config) {
     let ast;
 
     try {
-        ast = parser.parse(fileObj.content, {
-            sourceType: "module",
-            plugins: ["jsx", "typescript", "classProperties", "decorators-legacy"],
-        });
+        ast = parseSource(fileObj.content, fileObj.extension);
     } catch (err) {
         logger.warn("Impossible de parser : " + fileObj.name + " — " + err.message);
         return [];
