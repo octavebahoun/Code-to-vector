@@ -6,10 +6,10 @@ const MASK = "[MASKED_SECRET]";
 // À incrémenter dès que les règles changent : le cache est alors invalidé et tout le code re-masqué.
 const MASK_VERSION = 2;
 
-// Remplace en gardant le même nombre de lignes, pour que les numéros de ligne des chunks restent justes.
+// Remplace en gardant les mêmes fins de ligne : le découpage se fait sur le texte masqué,
+// avec les numéros de ligne calculés sur le texte d'origine.
 function maskKeepingLines(match) {
-    const newlines = (match.match(/\n/g) || []).length;
-    return MASK + "\n".repeat(newlines);
+    return MASK + (match.match(/\r\n?|[\n\u2028\u2029]/g) || []).join("");
 }
 
 const RULES = [

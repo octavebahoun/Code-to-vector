@@ -78,6 +78,7 @@ async function scan(options = {}) {
             maxTokens: embedder.maxTokens,
             minLines: config.minLines,
             minCharacters: config.minCharacters,
+            overlapLines: config.overlapLines,
             mask: MASK_VERSION,
         },
     };
@@ -109,7 +110,12 @@ async function scan(options = {}) {
             continue;
         }
 
-        const chunks = chunkFile({ rel: file.rel, content }, { config });
+        const chunks = chunkFile({ rel: file.rel, content }, {
+            config,
+            countTokens: embedder.countTokens,
+            maxTokens: embedder.maxTokens,
+            logger,
+        });
         if (chunks.length === 0) {
             nextFiles[file.rel] = { hash, scope: file.scope, chunks: [] };
         } else {
